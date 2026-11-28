@@ -1,0 +1,10 @@
+secrets/
+results/
+report/
+tests/
+scripts/
+**/__pycache__/
+*.pyc
+.venv/
+*.zip
+*.pdf

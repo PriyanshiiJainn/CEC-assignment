@@ -1,0 +1,75 @@
+# ICU monitoring - Edge/Cloud computational offloading testbed
+#
+#   ward network     : host  <->  edge         (edge API published on 127.0.0.1 only)
+#   backhaul network : edge  <->  cloud        (internal: no internet, not reachable from host)
+#
+# Resource limits model a constrained bedside gateway (edge) and a larger
+# cloud server. Override them with environment variables, e.g.
+#   EDGE_CPUS=0.25 CLOUD_CPUS=4 CLOUD_WORKERS=4 docker compose up -d
+
+name: icu-offloading
+
+services:
+  cloud:
+    build:
+      context: .
+      dockerfile: cloud/Dockerfile
+    image: icu-cloud:1.0
+    container_name: icu-cloud
+    environment:
+      CLOUD_WORKERS: ${CLOUD_WORKERS:-2}
+    secrets:
+      - edge_cloud_key                 # the cloud never gets the pseudonym key or API token
+    networks:
+      - backhaul
+    cpus: ${CLOUD_CPUS:-2.0}
+    mem_limit: 1g
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+  edge:
+    build:
+      context: .
+      dockerfile: edge/Dockerfile
+    image: icu-edge:1.0
+    container_name: icu-edge
+    environment:
+      CLOUD_URL: http://cloud:6000
+    secrets:
+      - edge_cloud_key
+      - pseudonym_key
+      - edge_api_token
+    networks:
+      - ward
+      - backhaul
+    ports:
+      - "127.0.0.1:5000:5000"
+    cpus: ${EDGE_CPUS:-0.5}
+    mem_limit: 768m
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      - cloud
+    restart: unless-stopped
+
+networks:
+  ward: {}
+  backhaul:
+    internal: true
+
+secrets:
+  edge_cloud_key:
+    file: ./secrets/edge_cloud_key
+  pseudonym_key:
+    file: ./secrets/pseudonym_key
+  edge_api_token:
+    file: ./secrets/edge_api_token

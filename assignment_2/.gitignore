@@ -1,0 +1,8 @@
+# keys must never be committed
+secrets/
+# generated experiment output (regenerate on the VM)
+results/
+__pycache__/
+*.pyc
+.venv/
+*.zip
