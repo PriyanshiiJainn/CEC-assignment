@@ -52,7 +52,7 @@ Repo files:
 8. Get the code (the repo is private, so you must be added as a collaborator; use a GitHub Personal Access Token as the password when git asks):
    ```bash
    git clone https://github.com/PriyanshiiJainn/CEC-assignment.git
-   cd CEC-assignment
+   cd CEC-assignment/assignment_1
    ls
    ```
 9. Build the image:
