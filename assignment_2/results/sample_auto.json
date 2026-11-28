@@ -1,0 +1,249 @@
+{
+  "decision": {
+    "cloud_ecg_patients": 0,
+    "estimates_s": {
+      "full": 0.9232,
+      "local": 0.4409,
+      "partial": 0.4481
+    },
+    "inputs": {
+      "cloud_ecg_rate_sps_per_worker": 2669909,
+      "cloud_workers": 2,
+      "ecg_samples_per_patient": 75000,
+      "edge_calibrated": true,
+      "edge_ecg_rate_sps": 1380604,
+      "edge_vitals_s_per_patient": 0.0008,
+      "est_bytes_full_mb": 1.166,
+      "network": {
+        "bandwidth_mbps": 100.0,
+        "description": "Fibre WAN to a regional cloud data centre",
+        "name": "wan",
+        "rtt_ms": 30.0
+      },
+      "wire_bytes_per_sample": 1.944
+    },
+    "partial_estimates_by_cloud_ecgs": {
+      "1": 0.4481,
+      "2": 0.4552,
+      "3": 0.4624,
+      "4": 0.4696,
+      "5": 0.5922,
+      "6": 0.6878,
+      "7": 0.8114,
+      "8": 0.907
+    },
+    "reasons": [
+      "Edge alone needs ~0.44 s for 8 patient(s) x 75,000 ECG samples.",
+      "Cloud has 2 worker(s) - about 3.9x the Edge's ECG throughput.",
+      "Shipping every ECG over 'wan' (RTT 30 ms, 100 Mbit/s) means ~1.166 MB encrypted.",
+      "Network + encryption cost outweighs the Cloud's speed -> run locally."
+    ],
+    "strategy": "local"
+  },
+  "fallback": null,
+  "metrics": {
+    "alarm_latency_s": 0.006426791999729176,
+    "cloud_compute_s": 0.0,
+    "cloud_stage_s": {},
+    "cloud_workers": 0,
+    "edge_compute_s": 0.47771308100027454,
+    "edge_stage_s": {
+      "ecg_s": 0.4713414550001289,
+      "t1_clean_s": 0.0008311570004480018,
+      "t2_alarms_s": 0.001046859998950822,
+      "t3_stats_s": 0.004459776000203419,
+      "t4_rpeak_s": 0.40073735800024224,
+      "t5_hrv_s": 0.07024464200003422,
+      "vitals_s": 0.006371626000145625
+    },
+    "execution_time_s": 0.47771308100027454,
+    "merge_s": 0.0004589519999171898,
+    "privacy_prep_s": 2.0542000129353255e-05,
+    "response_time_s": 0.47823099099969113
+  },
+  "network": {
+    "bandwidth_mbps": 100.0,
+    "description": "Fibre WAN to a regional cloud data centre",
+    "name": "wan",
+    "rtt_ms": 30.0
+  },
+  "privacy": {
+    "encryption": "AES-256-GCM, header authenticated, replay-protected",
+    "fields_sent_to_cloud": [],
+    "identifiers_sent_to_cloud": false,
+    "pseudonymisation": "HMAC-SHA256 (key held only by the Edge)",
+    "records_sent_to_cloud": 0
+  },
+  "results_digest": "6c5a15f7df6044e06d9defa1c55224962cb56c9aa38c623ec1da42197c29213a",
+  "split": {
+    "cloud_ecg_patients": 0,
+    "edge_ecg_patients": 8,
+    "vitals_on": "edge"
+  },
+  "strategy_executed": "local",
+  "strategy_requested": "auto",
+  "task_id": "a6210f73f8872a33",
+  "timeline": [
+    {
+      "end_s": 3.1e-05,
+      "lane": "edge",
+      "phase": "decision",
+      "start_s": 0.0
+    },
+    {
+      "end_s": 5.2e-05,
+      "lane": "edge",
+      "phase": "pseudonymise",
+      "start_s": 3.2e-05
+    },
+    {
+      "end_s": 0.006425,
+      "lane": "edge",
+      "phase": "T1-T3 vitals/NEWS2/alarms",
+      "start_s": 5.3e-05
+    },
+    {
+      "end_s": 0.477769,
+      "lane": "edge",
+      "phase": "T4-T5 ECG analytics",
+      "start_s": 0.006427
+    },
+    {
+      "end_s": 0.478231,
+      "lane": "edge",
+      "phase": "merge+verify",
+      "start_s": 0.477772
+    }
+  ],
+  "ward": [
+    {
+      "alarms": [],
+      "bed": "ICU-B01",
+      "ecg_analysed_on": "edge",
+      "hr_mean_bpm": 72.05,
+      "lf_hf_ratio": 1.746,
+      "map_mean": 92.059,
+      "news2": 0,
+      "news2_risk": "low",
+      "pid": "P-ee7d657df713f3fb",
+      "rmssd_ms": 25.982,
+      "sdnn_ms": 28.414,
+      "spo2_mean": 97.5
+    },
+    {
+      "alarms": [
+        "MAP_LOW",
+        "SBP_LOW",
+        "TEMP_HIGH"
+      ],
+      "bed": "ICU-B02",
+      "ecg_analysed_on": "edge",
+      "hr_mean_bpm": 126.91,
+      "lf_hf_ratio": 2.475,
+      "map_mean": 63.336,
+      "news2": 16,
+      "news2_risk": "high",
+      "pid": "P-4c65e3f237dd0bdc",
+      "rmssd_ms": 6.807,
+      "sdnn_ms": 5.302,
+      "spo2_mean": 93.027
+    },
+    {
+      "alarms": [
+        "SIGNAL_LOSS_SPO2",
+        "SPO2_LOW"
+      ],
+      "bed": "ICU-B03",
+      "ecg_analysed_on": "edge",
+      "hr_mean_bpm": 101.01,
+      "lf_hf_ratio": 9.988,
+      "map_mean": 101.135,
+      "news2": 9,
+      "news2_risk": "high",
+      "pid": "P-4591675009fd862c",
+      "rmssd_ms": 12.832,
+      "sdnn_ms": 11.911,
+      "spo2_mean": 90.673
+    },
+    {
+      "alarms": [],
+      "bed": "ICU-B04",
+      "ecg_analysed_on": "edge",
+      "hr_mean_bpm": 117.99,
+      "lf_hf_ratio": 1.988,
+      "map_mean": 80.73,
+      "news2": 6,
+      "news2_risk": "medium",
+      "pid": "P-f4e8d3ccb44318dd",
+      "rmssd_ms": 7.41,
+      "sdnn_ms": 7.57,
+      "spo2_mean": 95.493
+    },
+    {
+      "alarms": [],
+      "bed": "ICU-B05",
+      "ecg_analysed_on": "edge",
+      "hr_mean_bpm": 72.05,
+      "lf_hf_ratio": 1.64,
+      "map_mean": 90.756,
+      "news2": 0,
+      "news2_risk": "low",
+      "pid": "P-547e9be22ea2dbfa",
+      "rmssd_ms": 26.029,
+      "sdnn_ms": 28.188,
+      "spo2_mean": 97.498
+    },
+    {
+      "alarms": [],
+      "bed": "ICU-B06",
+      "ecg_analysed_on": "edge",
+      "hr_mean_bpm": 47.12,
+      "lf_hf_ratio": 1.648,
+      "map_mean": 74.166,
+      "news2": 2,
+      "news2_risk": "low",
+      "pid": "P-9914787404d9d9a2",
+      "rmssd_ms": 57.643,
+      "sdnn_ms": 52.214,
+      "spo2_mean": 96.485
+    },
+    {
+      "alarms": [],
+      "bed": "ICU-B07",
+      "ecg_analysed_on": "edge",
+      "hr_mean_bpm": 72.06,
+      "lf_hf_ratio": 1.752,
+      "map_mean": 90.291,
+      "news2": 0,
+      "news2_risk": "low",
+      "pid": "P-25a980a805c46365",
+      "rmssd_ms": 26.489,
+      "sdnn_ms": 28.66,
+      "spo2_mean": 97.5
+    },
+    {
+      "alarms": [
+        "SPO2_LOW"
+      ],
+      "bed": "ICU-B08",
+      "ecg_analysed_on": "edge",
+      "hr_mean_bpm": 101.03,
+      "lf_hf_ratio": 10.666,
+      "map_mean": 100.81,
+      "news2": 9,
+      "news2_risk": "high",
+      "pid": "P-e478a4d0845648dc",
+      "rmssd_ms": 12.354,
+      "sdnn_ms": 11.667,
+      "spo2_mean": 90.32
+    }
+  ],
+  "workload": {
+    "acquisition_cached": true,
+    "acquisition_s": 0.0,
+    "ecg_samples_total": 600000,
+    "patients": 8,
+    "seed": 42,
+    "window_s": 300
+  }
+}
