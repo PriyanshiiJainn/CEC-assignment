@@ -1,0 +1,18 @@
+Assignment 1: Fig 1.1 - VM creation and configuration in VirtualBox (Ubuntu 24.04 ARM64, 6 GB RAM, 4 CPUs, 50 GB disk)
+Assignment 1: Fig 1.2 - Ubuntu 24.04.5 LTS installation completed
+Assignment 1: Fig 1.3 - Docker hello-world test inside the Ubuntu VM
+Assignment 1: Fig 1.4 - Docker installation - adding the official Docker apt repository
+Assignment 1: Fig 1.5 - Docker service running (systemctl status docker)
+Assignment 1: Fig 1.6 - Running container - Hello from Docker output
+Assignment 1: Fig 1.7 - Ubuntu desktop running inside the virtual machine
+Assignment 1: Fig 1.8 - VM vs container report table template
+Assignment 1: Fig 1.9 - Step 4 and Step 5 instruction sheet
+Assignment 1: Fig 1.10 - VM configuration verification (lsb_release, nproc, free, df)
+Assignment 1: Fig 1.11 - Building the ICU Monitor Docker image (docker build)
+Assignment 1: Fig 1.12 - ICU Monitor web app running in Docker (localhost 5000)
+Assignment 1: Fig 1.13 - Resource usage and startup time comparison (free, docker stats, systemd-analyze)
+Assignment 1: Fig 1.14 - Kernel sharing check - host and container uname -r
+Assignment 1: Fig 1.15 - Final VM vs container comparison table
+Assignment 2: Fig 2.1 - Building the Edge and Cloud node Docker images (icu-edge, icu-cloud)
+Assignment 2: Fig 2.2 - Starting Edge and Cloud containers with Docker Compose
+Assignment 2: Fig 2.3 - Edge health check, Docker networks and container logs
