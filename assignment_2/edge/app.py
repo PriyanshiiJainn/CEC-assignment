@@ -1,15 +1,9 @@
-"""
-Edge Node - Flask REST API (ICU gateway next to the bedside monitors).
+"""Edge node API.
 
-The Edge node collects the monitor data of the ward, decides where each
-computational task runs and returns the merged clinical results to the ICU
-dashboard. Patient identities never leave this node.
-
-Endpoints (all /api/* endpoints require  "Authorization: Bearer <token>")
-    GET  /health              liveness (no data)
-    GET  /api/v1/status       configuration, calibration, cloud reachability
-    GET  /api/v1/decision     dry-run of the decision engine (when/why offload)
-    POST /api/v1/run          run one analysis window with a chosen strategy
+GET  /health
+GET  /api/v1/status
+GET  /api/v1/decision   what the decision engine would pick
+POST /api/v1/run        run one window with a strategy
 """
 from __future__ import annotations
 
@@ -32,8 +26,7 @@ LIMITS = {"patients": (1, 32), "window_s": (30, 600), "seed": (0, 2**31 - 1)}
 
 
 class WardFeed:
-    """Simulated bedside-monitor feed: one buffered analysis window per request.
-    Windows are cached so every strategy is measured on identical data."""
+    """Gives the monitor data for a window. Cached so every strategy gets the same data."""
 
     def __init__(self, capacity: int = 3):
         self._cache: OrderedDict = OrderedDict()
@@ -92,7 +85,7 @@ def _parse(src: dict):
 
 def create_app(post=None, get=None, calibrate: bool = True) -> Flask:
     app = Flask("edge")
-    app.config["MAX_CONTENT_LENGTH"] = 16 * 1024          # client requests are tiny
+    app.config["MAX_CONTENT_LENGTH"] = 16 * 1024          # requests are small
 
     channel = SecureChannel(load_key("edge_cloud_key"), sender="edge")
     pseudonymizer = Pseudonymizer(load_key("pseudonym_key"))
@@ -102,7 +95,7 @@ def create_app(post=None, get=None, calibrate: bool = True) -> Flask:
     cost_model = CostModel()
     orchestrator = Orchestrator(client, pseudonymizer, cost_model)
     feed = WardFeed()
-    run_lock = threading.Lock()          # one analysis at a time -> clean measurements
+    run_lock = threading.Lock()          # one run at a time so timings don't overlap
     if calibrate:
         threading.Thread(target=cost_model.calibrate_edge, daemon=True).start()
 
@@ -123,7 +116,7 @@ def create_app(post=None, get=None, calibrate: bool = True) -> Flask:
         return resp
 
     @app.errorhandler(Exception)
-    def _unhandled(exc):                 # never leak stack traces / data to clients
+    def _unhandled(exc):                 # don't send stack traces back
         if hasattr(exc, "code") and hasattr(exc, "description"):
             return jsonify(error=exc.description), exc.code
         audit(log, "edge.error", error=type(exc).__name__)

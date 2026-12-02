@@ -1,26 +1,13 @@
-"""
-Computational offloading engine of the Edge node.
+"""Offloading logic on the edge.
 
-Strategies
-    local    No offloading - every task (T1-T5) runs inside the Edge container.
-    full     Full offloading - the complete task (vitals + ECG of every patient)
-             is pseudonymised, encrypted and executed by the Cloud container.
-    partial  Partial offloading - the task is divided:
-               * T1-T3 (cleaning, NEWS2, alarms, statistics) always stay on the
-                 Edge: they are light, latency-critical and keep raw vital signs
-                 on-premise;
-               * the heavy T4-T5 ECG analytics are split per patient - the Edge
-                 analyses some ECGs while the Cloud analyses the others in
-                 parallel. The split is chosen by the cost model (or forced via
-                 `edge_share` for experiments).
-    auto     The decision engine estimates the response time of each strategy
-             (WHEN/WHY to offload) and runs the best one.
+local    everything runs on the edge
+full     everything is sent to the cloud
+partial  vitals (T1-T3) stay on the edge, the ECG work (T4-T5) is split
+         between edge and cloud by patient
+auto     pick whatever the cost model thinks is fastest
 
-Network emulation
-    All containers run on one VM, so the real Edge->Cloud link is a virtual
-    bridge (~0 ms). To study realistic deployments, the Edge adds the delay of a
-    chosen network profile (RTT/2 + bytes / bandwidth, per direction) to every
-    transfer. The profile "none" disables the emulation.
+Both containers are on the same VM so there is almost no network delay.
+We add RTT/2 + bytes/bandwidth to each transfer to act like a real network.
 """
 from __future__ import annotations
 
@@ -45,7 +32,7 @@ log = logging.getLogger("edge")
 STRATEGIES = ("local", "full", "partial", "auto")
 
 
-# ================================================================ network
+# network profiles
 @dataclass(frozen=True)
 class NetworkProfile:
     name: str
@@ -68,7 +55,7 @@ NETWORK_PROFILES = {
 }
 
 
-# ================================================================ cloud client
+# talking to the cloud
 class CloudError(Exception):
     pass
 
@@ -85,7 +72,7 @@ def _http_get(url: str, timeout_s: float):
 
 
 class CloudClient:
-    """Sends sealed tasks to the Cloud node (transport is injectable for tests)."""
+    """Sends tasks to the cloud and gets the results back."""
 
     def __init__(self, base_url: str, channel: SecureChannel, post=_http_post, get=_http_get,
                  timeout_s: float = 600.0):
@@ -116,7 +103,7 @@ class CloudClient:
         stamps["seal_end"] = perf_counter()
 
         up_delay = profile.one_way_s(len(body))
-        time.sleep(up_delay)                                   # emulated uplink
+        time.sleep(up_delay)                                   # fake upload delay
         stamps["http_start"] = perf_counter()
         status, headers, content = self._post(self.base_url + "/api/v1/tasks", body, self.timeout_s)
         stamps["http_end"] = perf_counter()
@@ -125,7 +112,7 @@ class CloudClient:
         server_s = float(headers.get("X-Server-Time-S", "0") or 0)
 
         down_delay = profile.one_way_s(len(content))
-        time.sleep(down_delay)                                 # emulated downlink
+        time.sleep(down_delay)                                 # fake download delay
         stamps["open_start"] = perf_counter()
         reply = self.channel.open(json.loads(content), expected_purpose="task.result",
                                   reply_to=envelope["msg_id"])
@@ -149,25 +136,24 @@ class CloudClient:
 OFFLOAD_ERRORS = (CloudError, SecurityError, requests.RequestException, ValueError, KeyError)
 
 
-# ================================================================ cost model
+# cost model
 class CostModel:
-    """Estimates the response time of each strategy from calibrated rates.
+    """Guesses how long each strategy will take.
 
-    Rates are first measured with a micro-benchmark and then refined with an
-    exponentially weighted moving average of what every real run observes.
+    Starts from a quick benchmark and gets updated after every run.
     """
     ALPHA = 0.3
-    MIN_GAIN = 0.10        # offload only if it is >= 10 % faster (privacy-first)
-    TIE_MARGIN = 0.05      # prefer partial over full when within 5 %
+    MIN_GAIN = 0.10        # only offload if at least 10% faster, otherwise keep data local
+    TIE_MARGIN = 0.05      # if partial is within 5% of full, use partial
 
     def __init__(self):
         self._lock = threading.Lock()
-        self.edge_ecg_rate = 60_000.0          # ECG samples/s on the Edge
-        self.edge_vitals_rate = 3_000.0        # patient-seconds of vitals/s on the Edge
-        self.cloud_ecg_rate = None             # ECG samples/s per Cloud worker (observed)
-        self.seal_rate = 2_000_000.0           # ECG samples serialised+encrypted /s
-        self.wire_bytes_per_sample = 3.5       # JSON + zlib + base64 bytes per ECG sample
-        self.cloud_overhead_s_per_mb = 0.02    # cloud decrypt/parse cost
+        self.edge_ecg_rate = 60_000.0          # ecg samples/s (edge)
+        self.edge_vitals_rate = 3_000.0        # vitals patient-seconds/s (edge)
+        self.cloud_ecg_rate = None             # ecg samples/s per cloud worker
+        self.seal_rate = 2_000_000.0           # how fast we can encrypt
+        self.wire_bytes_per_sample = 3.5       # bytes sent per ecg sample
+        self.cloud_overhead_s_per_mb = 0.02    # cloud decrypt time
         self.calibrated = False
 
     def _ewma(self, attr: str, value: float):
@@ -179,9 +165,8 @@ class CostModel:
         probe = generate_patient(0, 60, seed=7)
         rec = {"pid": "P-calibration0000", "on_o2": probe.on_o2, "acvpu": probe.acvpu,
                "vitals": probe.vitals, "ecg": {"fs": ECG_FS, "uv": probe.ecg_uv}}
-        analyze_ecg(rec)                                       # warm-up
-        # repeat so the measurement spans several CFS periods (100 ms) of the
-        # container CPU quota - a single short burst would look unthrottled
+        analyze_ecg(rec)                                       # warm up
+        # run it a few times, one short run doesn't hit the cpu limit
         t0 = perf_counter()
         for _ in range(3):
             analyze_ecg(rec)
@@ -196,7 +181,7 @@ class CostModel:
         audit(log, "edge.calibrated", ecg_rate_sps=round(self.edge_ecg_rate),
               vitals_rate=round(self.edge_vitals_rate))
 
-    # ---- observations from real runs
+    # update from real runs
     def observe(self, samples_per_patient: int, comm: dict | None,
                 cloud_timing: dict | None, n_edge_ecg: int, n_cloud_ecg: int, n_vitals_edge: int,
                 window_s: float, edge_stage: dict):
@@ -219,7 +204,7 @@ class CostModel:
                     self.cloud_ecg_rate = rate if self.cloud_ecg_rate is None else \
                         (1 - self.ALPHA) * self.cloud_ecg_rate + self.ALPHA * rate
 
-    # ---- estimates
+    # estimates
     def _cloud(self, health):
         workers = int(health.get("workers") or 1)
         rate = self.cloud_ecg_rate or health.get("ecg_rate_sps_per_worker") or self.edge_ecg_rate
@@ -229,8 +214,8 @@ class CostModel:
         S = int(window_s * ECG_FS)
         workers, r_c = self._cloud(health)
         r_e = self.edge_ecg_rate
-        vit_pp = window_s / self.edge_vitals_rate                  # vitals s / patient (edge)
-        down_pp = 2_500                                            # result bytes / patient
+        vit_pp = window_s / self.edge_vitals_rate                  # vitals time per patient
+        down_pp = 2_500                                            # rough result size per patient
 
         def link(k_samples, extra_bytes, n_res):
             up = k_samples * self.wire_bytes_per_sample + extra_bytes
@@ -254,7 +239,7 @@ class CostModel:
             by_k[k] = round(t, 4)
             if t < best_t:
                 best_k, best_t = k, t
-        if best_k == 0:                       # partial must offload at least one ECG
+        if best_k == 0:                       # partial has to send at least one ecg
             best_k = min(by_k, key=by_k.get)
             best_t = by_k[best_k]
         return {
@@ -311,7 +296,7 @@ class CostModel:
                 "inputs": est["inputs"], "reasons": reasons}
 
 
-# ================================================================ orchestrator
+# running a task
 class Orchestrator:
     def __init__(self, client: CloudClient, pseudonymizer, cost_model: CostModel):
         self.client = client
@@ -319,7 +304,7 @@ class Orchestrator:
         self.cost_model = cost_model
 
     def _minimise(self, p) -> dict:
-        """Pseudonymised, minimised analysis view of a patient record."""
+        """Only the fields the cloud needs, with the hashed id."""
         return {"pid": self.pseudo.pseudonym(p.mrn), "on_o2": p.on_o2, "acvpu": p.acvpu,
                 "vitals": p.vitals, "ecg": {"fs": ECG_FS, "uv": p.ecg_uv}}
 
@@ -334,7 +319,7 @@ class Orchestrator:
             timeline.append({"lane": lane, "phase": phase,
                              "start_s": round(a - t_submit, 6), "end_s": round(b - t_submit, 6)})
 
-        # ---- WHEN / WHY: choose the strategy and the split
+        # pick strategy and split
         requested, decision = strategy, None
         k_cloud = 0
         if strategy == "auto":
@@ -352,7 +337,7 @@ class Orchestrator:
         elif strategy == "full":
             k_cloud = n
 
-        # ---- privacy preparation (pseudonymise + minimise)
+        # hash ids and drop fields the cloud doesn't need
         tp = perf_counter()
         views = [self._minimise(p) for p in ward]
         beds = {v["pid"]: p.bed for v, p in zip(views, ward)}
@@ -438,7 +423,7 @@ class Orchestrator:
                     "patients": [{"pid": v["pid"], "ecg": v["ecg"]} for v in cloud_views]}
             with ThreadPoolExecutor(max_workers=1) as pool:
                 future = pool.submit(self.client.submit, task, profile) if cloud_views else None
-                edge_compute += edge_vitals(views)          # alarms never wait for the cloud
+                edge_compute += edge_vitals(views)          # alarms are done on the edge first
                 alarm_ready = perf_counter()
                 edge_compute += edge_ecg(edge_views)
                 if future is not None:
@@ -453,7 +438,7 @@ class Orchestrator:
         else:
             raise ValueError("unknown strategy")
 
-        # ---- merge, verify, re-identify (bed) for the ICU dashboard
+        # merge results and map back to beds
         tm = perf_counter()
         results = {pid: {"vitals": vit[pid], "ecg": ecg[pid]} for pid in beds}
         digest = results_digest(results)

@@ -1,18 +1,6 @@
-"""
-Basic data-protection layer for Edge <-> Cloud communication.
+"""Encryption between edge and cloud (AES-256-GCM) and hashing of patient ids.
 
-* Pseudonymisation  - patient identifiers are replaced by a keyed hash
-  (HMAC-SHA256). The key exists only on the Edge, so the Cloud cannot
-  reverse or brute-force the pseudonyms.
-* Encryption        - every task/result is sealed with AES-256-GCM
-  (authenticated encryption: confidentiality + integrity + authenticity).
-  The message header (sender, purpose, message id, timestamp, ...) is bound
-  to the ciphertext as additional authenticated data, so it cannot be altered.
-* Replay protection - messages carry a random id and a timestamp; stale or
-  repeated messages are rejected. Results are bound to the request they answer.
-* Key handling      - keys are read from Docker secrets (/run/secrets), never
-  from source code or images. Missing keys -> the service refuses to start.
-* PHI-safe logging  - audit() refuses to write identifier / signal fields.
+Keys are read from the docker secrets in /run/secrets.
 """
 from __future__ import annotations
 
@@ -35,16 +23,16 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 PROTOCOL_VERSION = 1
 MAX_CLOCK_SKEW_S = 120
 REPLAY_WINDOW_S = 300
-MAX_PLAINTEXT_BYTES = 128 * 1024 * 1024     # decompression-bomb guard
+MAX_PLAINTEXT_BYTES = 128 * 1024 * 1024     # limit so a bad message can't blow up memory
 PSEUDONYM_RE = re.compile(r"^P-[0-9a-f]{16}$")
 _HEADER_FIELDS = ("v", "alg", "kid", "sender", "purpose", "msg_id", "ts", "zip", "reply_to")
 
 
 class SecurityError(Exception):
-    """Raised when a message fails authentication / validation."""
+    """Bad or tampered message."""
 
 
-# ------------------------------------------------------------------ secrets
+# keys
 def _secret_path(name: str) -> str:
     return os.path.join(os.environ.get("SECRETS_DIR", "/run/secrets"), name)
 
@@ -62,7 +50,7 @@ def load_text_secret(name: str) -> str:
 
 
 def load_key(name: str) -> bytes:
-    """Load a 256-bit key stored as 64 hex characters."""
+    """Read a 256-bit key (64 hex chars)."""
     try:
         key = bytes.fromhex(load_text_secret(name))
     except ValueError as exc:
@@ -73,11 +61,11 @@ def load_key(name: str) -> bytes:
 
 
 def tokens_equal(a: str, b: str) -> bool:
-    """Constant-time comparison (prevents timing attacks on the API token)."""
+    """Compare tokens in constant time."""
     return hmac.compare_digest(a.encode(), b.encode())
 
 
-# ---------------------------------------------------------- pseudonymisation
+# pseudonyms
 class Pseudonymizer:
     def __init__(self, key: bytes):
         self._key = key
@@ -87,7 +75,7 @@ class Pseudonymizer:
         return "P-" + digest[:16]
 
 
-# ---------------------------------------------------------- secure channel
+# encryption
 def _b64e(b: bytes) -> str:
     return base64.b64encode(b).decode("ascii")
 
@@ -101,14 +89,14 @@ def _aad(header: dict) -> bytes:
 
 
 class SecureChannel:
-    """AES-256-GCM envelope with header authentication and replay protection."""
+    """Encrypts and decrypts messages with AES-GCM."""
 
     def __init__(self, key: bytes, sender: str):
         if len(key) != 32:
             raise ValueError("AES-256 requires a 32-byte key")
         self._aead = AESGCM(key)
         self.sender = sender
-        self.kid = hashlib.sha256(b"kid:" + key).hexdigest()[:8]   # public key fingerprint
+        self.kid = hashlib.sha256(b"kid:" + key).hexdigest()[:8]   # short key id
         self._seen: dict[str, float] = {}
         self._lock = threading.Lock()
 
@@ -120,7 +108,7 @@ class SecureChannel:
                   "msg_id": secrets.token_hex(16), "ts": int(time.time()), "zip": "zlib"}
         if reply_to:
             header["reply_to"] = reply_to
-        nonce = os.urandom(12)                       # unique 96-bit nonce per message
+        nonce = os.urandom(12)                       # new 12 byte nonce every time
         ciphertext = self._aead.encrypt(nonce, compressed, _aad(header))
         envelope = dict(header, nonce=_b64e(nonce), ct=_b64e(ciphertext))
         sizes = {"plain_bytes": len(plaintext), "compressed_bytes": len(compressed),
@@ -154,7 +142,7 @@ class SecureChannel:
         except (InvalidTag, KeyError, ValueError, TypeError) as exc:
             raise SecurityError("authentication failed") from exc
 
-        now = time.time()                 # replay check only after successful authentication
+        now = time.time()                 # check for replays after decrypting
         with self._lock:
             for mid, exp in list(self._seen.items()):
                 if exp < now:
@@ -170,12 +158,12 @@ class SecureChannel:
         return json.loads(plaintext)
 
 
-# ---------------------------------------------------------- audit logging
+# logging
 _FORBIDDEN_LOG_FIELDS = {"mrn", "name", "bed", "dob", "vitals", "ecg", "uv", "patients"}
 
 
 def audit(logger: logging.Logger, event: str, **fields) -> None:
-    """Structured audit log line. Refuses PHI fields (defence in depth)."""
+    """Log an event. Patient fields are not allowed."""
     leaked = _FORBIDDEN_LOG_FIELDS & set(fields)
     if leaked:
         raise ValueError(f"refusing to log protected fields: {sorted(leaked)}")

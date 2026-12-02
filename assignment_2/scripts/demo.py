@@ -1,17 +1,8 @@
 #!/usr/bin/env python3
-"""
-Step-by-step demonstration for the report screenshots (run on the VM).
+"""Demo of the three strategies, used for the screenshots.
 
-    python3 scripts/demo.py                 # strategies + decision engine + security
-    python3 scripts/demo.py --outage        # also: stop the cloud and show fail-safe fallback
-
-Sections
-    1. Containers and networks
-    2. WHEN / WHY: decision engine for different networks and ward sizes
-    3. HOW: Local, Full and Partial offloading on the same data window
-    4. Task transfer seen from the containers (docker logs)
-    5. Security checks (missing token, cloud not reachable from the host)
-    6. (optional) Cloud outage -> automatic fallback to the Edge
+    python3 scripts/demo.py
+    python3 scripts/demo.py --outage    (also stops the cloud to test fallback)
 """
 from __future__ import annotations
 
@@ -92,7 +83,7 @@ def main():
     print(f"\nEdge -> Cloud health: {status['cloud']}")
 
     section("2. WHEN / WHY to offload - decision engine (dry run, nothing is executed)")
-    run("local")                                   # buffers the data window + calibration
+    run("local")                                   # first run loads the data
     for n, net in ((1, "wan"), (args.patients, "lan"), (args.patients, "wan"),
                    (args.patients, "constrained"), (32, "wan")):
         d = s.get(args.url + "/api/v1/decision", params={"patients": n, "network": net,

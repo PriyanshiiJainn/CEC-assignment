@@ -1,22 +1,7 @@
-"""
-ICU computational tasks (data monitoring, numerical computation, data analysis).
+"""The 5 tasks (T1-T5) that both edge and cloud can run.
 
-No prediction / machine learning is used - every task is a deterministic,
-rule-based or numerical algorithm used in real bedside monitoring.
-
-    T1  Signal-quality check & cleaning of 1 Hz vital signs        (light)
-    T2  NEWS2 early-warning score + persistent threshold alarms   (light, latency critical)
-    T3  Descriptive statistics & trends of every vital sign       (light)
-    T4  ECG R-peak detection (Pan-Tompkins) + RR artefact removal (HEAVY, 250 Hz waveform)
-    T5  Heart-rate-variability analysis (time + frequency domain) (medium)
-
-T1-T3 form the "vitals" part, T4-T5 the "ecg" part. The partial-offloading
-strategy keeps the vitals part (and therefore every clinical alarm) on the Edge
-and splits the heavy ecg part between Edge and Cloud.
-
-The algorithms are written in pure Python on purpose: the Edge and Cloud
-containers run the identical code, so any difference in execution time comes
-only from the resources each node has - which is what offloading is about.
+T1-T3 work on the vitals, T4-T5 on the ECG. Plain python only, so the
+same code runs on both nodes and only the cpu makes a difference.
 """
 from __future__ import annotations
 
@@ -26,16 +11,16 @@ import json
 import math
 from time import perf_counter
 
-# ============================================================ T1 cleaning
-VITAL_RANGES = {            # physiologically plausible ranges
+# T1 - clean the vitals
+VITAL_RANGES = {            # anything outside these is treated as an error
     "hr": (20, 250), "spo2": (50, 100), "sbp": (40, 260),
     "dbp": (20, 180), "resp": (3, 60), "temp": (30.0, 43.0),
 }
-MAX_INTERPOLATION_GAP_S = 5     # gaps up to 5 s are bridged by linear interpolation
+MAX_INTERPOLATION_GAP_S = 5     # fill gaps up to 5 s
 
 
 def clean_vitals(vitals: dict, max_gap_s: int = MAX_INTERPOLATION_GAP_S):
-    """Reject implausible samples, bridge short gaps, report signal quality."""
+    """Remove bad values, fill small gaps, return quality info."""
     cleaned, quality = {}, {}
     for name, (lo, hi) in VITAL_RANGES.items():
         raw = vitals.get(name) or []
@@ -73,7 +58,7 @@ def _pct(part, whole):
     return round(100.0 * part / whole, 2) if whole else 0.0
 
 
-# ======================================================= T2 NEWS2 + alarms
+# T2 - NEWS2 and alarms
 def _news2_resp(v):
     v = round(v)
     return 3 if v <= 8 else 1 if v <= 11 else 0 if v <= 20 else 2 if v <= 24 else 3
@@ -108,7 +93,7 @@ def news2_risk(total: int, any_red: bool) -> str:
 
 
 def news2_scores(cleaned: dict, on_o2: bool, acvpu: str) -> dict:
-    """National Early Warning Score 2 (RCP, 2017) computed per 1-minute epoch."""
+    """NEWS2 score for every minute."""
     n = len(cleaned["hr"])
     epochs = []
     for m in range(0, n // 60):
@@ -133,7 +118,7 @@ def news2_scores(cleaned: dict, on_o2: bool, acvpu: str) -> dict:
     }
 
 
-#  (code, signal, operator, threshold, must persist for N seconds, priority)
+# (code, signal, op, threshold, seconds it has to last, priority)
 ALARM_RULES = (
     ("SPO2_LOW", "spo2", "<", 90, 10, "high"),
     ("HR_LOW", "hr", "<", 40, 10, "high"),
@@ -143,11 +128,11 @@ ALARM_RULES = (
     ("RESP_HIGH", "resp", ">", 30, 15, "medium"),
     ("TEMP_HIGH", "temp", ">", 39.0, 60, "low"),
 )
-SIGNAL_LOSS_S = 10              # technical alarm when a sensor is lost this long
+SIGNAL_LOSS_S = 10              # signal loss alarm after this many seconds
 
 
 def detect_alarms(cleaned: dict) -> list:
-    """Threshold alarms that must persist (debounce) + technical signal-loss alarms."""
+    """Alarms that last long enough, plus signal loss alarms."""
     events = []
     for code, sig, op, thr, persist, prio in ALARM_RULES:
         series = cleaned[sig]
@@ -179,7 +164,7 @@ def detect_alarms(cleaned: dict) -> list:
     return events
 
 
-# ======================================================= T3 statistics
+# T3 - stats
 TARGET_RANGES = {"hr": (60, 100), "spo2": (94, 100), "map": (65, 110)}
 
 
@@ -194,7 +179,7 @@ def vital_statistics(cleaned: dict) -> dict:
         n = len(vals)
         mean = sum(vals) / n
         sd = math.sqrt(sum((v - mean) ** 2 for v in vals) / (n - 1))
-        # least-squares trend in units per hour
+        # trend per hour (least squares)
         tx = [i / 3600.0 for i, _ in pts]
         mx = sum(tx) / n
         sxx = sum((x - mx) ** 2 for x in tx)
@@ -225,9 +210,9 @@ def _median(vals):
     return _percentile(sorted(vals), 0.5)
 
 
-# ======================================================= T4 ECG R-peaks
+# T4 - ECG R-peaks
 def _biquad_coeffs(kind: str, fc: float, fs: float, q: float = 0.7071):
-    """2nd-order Butterworth section (RBJ audio-EQ cookbook, bilinear transform)."""
+    """Butterworth biquad coefficients."""
     w0 = 2 * math.pi * fc / fs
     alpha = math.sin(w0) / (2 * q)
     cw = math.cos(w0)
@@ -251,8 +236,7 @@ def _biquad(x, coeffs):
 
 
 def detect_r_peaks(ecg_uv: list, fs: int) -> list:
-    """Pan-Tompkins QRS detector: band-pass 5-15 Hz, derivative, squaring,
-    150 ms moving-window integration, adaptive thresholds with search-back."""
+    """Pan-Tompkins R-peak detection."""
     n = len(ecg_uv)
     if n < 2 * fs:
         return []
@@ -288,7 +272,7 @@ def detect_r_peaks(ecg_uv: list, fs: int) -> list:
                 peaks[-1] = i
             continue
         if v > thr:
-            if peaks and len(rr) >= 4:                 # search back for a missed beat
+            if peaks and len(rr) >= 4:                 # look back if we missed a beat
                 rr_avg = sum(rr[-8:]) / len(rr[-8:])
                 if i - peaks[-1] > 1.66 * rr_avg:
                     best = None
@@ -309,7 +293,7 @@ def detect_r_peaks(ecg_uv: list, fs: int) -> list:
             npki = 0.125 * v + 0.875 * npki
         thr = npki + 0.25 * (spki - npki)
 
-    # integration output lags the QRS: locate the actual R wave in the ECG
+    # integrated signal is a bit late, find the real R peak
     r_peaks = []
     half = int(0.040 * fs)
     for p in peaks:
@@ -323,10 +307,9 @@ def detect_r_peaks(ecg_uv: list, fs: int) -> list:
 
 
 def clean_rr(r_peaks: list, fs: int):
-    """RR intervals (ms) -> NN intervals: drop implausible values and ectopic /
-    artefact beats deviating >20 % from the local median."""
+    """RR -> NN intervals, drops weird beats (>20% off the median)."""
     rr = [(r_peaks[k] - r_peaks[k - 1]) * 1000.0 / fs for k in range(1, len(r_peaks))]
-    nn = []                               # (index, time of beat in s, NN ms)
+    nn = []                               # (index, time s, nn ms)
     for k, v in enumerate(rr):
         if not 300.0 <= v <= 2000.0:
             continue
@@ -337,7 +320,7 @@ def clean_rr(r_peaks: list, fs: int):
     return rr, nn
 
 
-# ======================================================= T5 HRV
+# T5 - HRV
 RESAMPLE_HZ = 4.0
 LF_BAND, HF_BAND = (0.04, 0.15), (0.15, 0.40)
 
@@ -352,7 +335,7 @@ def _fft(x):
 
 
 def _welch_psd(sig, fs, nperseg=256):
-    """Welch periodogram: Hann window, 50 % overlap, one-sided PSD."""
+    """Welch PSD (hann window, 50% overlap)."""
     while nperseg > len(sig):
         nperseg //= 2
     win = [0.5 - 0.5 * math.cos(2 * math.pi * i / nperseg) for i in range(nperseg)]
@@ -385,7 +368,7 @@ def hrv_analysis(nn: list) -> dict:
     sd1 = math.sqrt(var_d / 2.0)
     sd2 = math.sqrt(max(0.0, 2 * sdnn ** 2 - sd1 ** 2))
 
-    # tachogram resampled at 4 Hz (linear interpolation), linearly detrended
+    # resample RR at 4 Hz and remove the trend
     t = [tt for _, tt, _ in nn]
     grid, res, j = [], [], 0
     g = t[0]
@@ -417,9 +400,9 @@ def hrv_analysis(nn: list) -> dict:
     }
 
 
-# ======================================================= task bundles
+# grouping the tasks
 def analyze_vitals(rec: dict):
-    """T1 + T2 + T3 for one (pseudonymised) patient record."""
+    """T1-T3 for one patient."""
     t0 = perf_counter()
     cleaned, quality = clean_vitals(rec["vitals"])
     t1 = perf_counter()
@@ -433,7 +416,7 @@ def analyze_vitals(rec: dict):
 
 
 def analyze_ecg(rec: dict):
-    """T4 + T5 for one (pseudonymised) patient record."""
+    """T4-T5 for one patient."""
     fs, uv = rec["ecg"]["fs"], rec["ecg"]["uv"]
     t0 = perf_counter()
     r_peaks = detect_r_peaks(uv, fs)
@@ -457,7 +440,7 @@ def analyze_ecg(rec: dict):
 
 
 def process_patient(rec: dict, parts: tuple):
-    """Entry point used by worker processes: run the requested task bundles."""
+    """Runs the given task groups for one patient (used by the worker pool)."""
     result, timing = {}, {}
     if "vitals" in parts:
         result["vitals"], tv = analyze_vitals(rec)
@@ -468,7 +451,7 @@ def process_patient(rec: dict, parts: tuple):
     return rec["pid"], result, timing
 
 
-# ======================================================= verification
+# checking results
 def _round_floats(obj, nd=6):
     if isinstance(obj, float):
         return round(obj, nd)
@@ -480,7 +463,6 @@ def _round_floats(obj, nd=6):
 
 
 def results_digest(results: dict) -> str:
-    """SHA-256 over the canonical clinical results. Identical digests prove that
-    Local, Full and Partial offloading computed exactly the same answer."""
+    """Hash of the results, to check that all strategies give the same answer."""
     canon = json.dumps(_round_floats(results), sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canon.encode()).hexdigest()

@@ -1,10 +1,9 @@
-# ICU monitoring - Edge/Cloud computational offloading testbed
+# ICU edge/cloud offloading
 #
-#   ward network     : host  <->  edge         (edge API published on 127.0.0.1 only)
-#   backhaul network : edge  <->  cloud        (internal: no internet, not reachable from host)
+# ward network:     host <-> edge (edge API only on 127.0.0.1)
+# backhaul network: edge <-> cloud (internal)
 #
-# Resource limits model a constrained bedside gateway (edge) and a larger
-# cloud server. Override them with environment variables, e.g.
+# limits can be changed with env vars, e.g.
 #   EDGE_CPUS=0.25 CLOUD_CPUS=4 CLOUD_WORKERS=4 docker compose up -d
 
 name: icu-offloading
@@ -19,7 +18,7 @@ services:
     environment:
       CLOUD_WORKERS: ${CLOUD_WORKERS:-2}
     secrets:
-      - edge_cloud_key                 # the cloud never gets the pseudonym key or API token
+      - edge_cloud_key                 # cloud only needs this one
     networks:
       - backhaul
     cpus: ${CLOUD_CPUS:-2.0}

@@ -1,24 +1,7 @@
-"""
-Synthetic ICU bedside-monitor data.
+"""Generates fake ICU monitor data (vitals + ECG) for testing.
 
-IMPORTANT: every value produced here is SYNTHETIC. No real patient data is used
-anywhere in this project. The rest of the system nevertheless treats these
-records exactly like protected health information (PHI):
-
-* direct identifiers (MRN, name) and the bed number never leave the Edge node,
-* data sent to the Cloud is pseudonymised, minimised and encrypted,
-* identifiers and raw signals are never written to logs.
-
-Each simulated patient produces, for one analysis window:
-
-* numeric vital signs at 1 Hz  - heart rate, SpO2, systolic/diastolic blood
-  pressure, respiratory rate, temperature (with realistic sensor artefacts:
-  drop-outs and non-physiological spikes),
-* a single-lead ECG waveform at 250 Hz in microvolts (with baseline wander,
-  noise, occasional ectopic beats and a motion-artefact burst).
-
-Generation is deterministic for a given (seed, patient index), so every
-offloading strategy is evaluated on exactly the same input data.
+Nothing here is real patient data. Same seed -> same data, so every
+strategy is tested on the same input.
 """
 from __future__ import annotations
 
@@ -26,12 +9,11 @@ import math
 import random
 from dataclasses import dataclass, field
 
-ECG_FS = 250  # Hz - typical bedside monitor ECG sampling rate
+ECG_FS = 250  # Hz
 
-# Clinical profiles giving the simulated ICU a realistic case mix.
-#   lf / hf  : relative amplitude of low-/high-frequency heart-rate modulation
-#   ectopic  : probability that a beat is followed by a premature (ectopic) beat
-#   desat    : per-second probability that an SpO2 desaturation episode starts
+# patient types we simulate
+# lf/hf = heart rate modulation, ectopic = chance of an extra beat,
+# desat = chance per second that an SpO2 drop starts
 PROFILES = {
     "stable":      dict(hr=72,  spo2=97.5, sbp=124, dbp=78, resp=15, temp=36.8,
                         on_o2=False, acvpu="A", lf=0.035, hf=0.030, ectopic=0.002, desat=0.0),
@@ -47,31 +29,31 @@ PROFILES = {
 CASE_MIX = ("stable", "septic", "hypoxic", "tachycardic",
             "stable", "bradycardic", "stable", "hypoxic")
 
-# Values a faulty / disconnected sensor typically reports.
+# junk values a bad sensor gives
 _SPURIOUS = {"hr": (0, 300), "spo2": (0, 0), "sbp": (0, 300),
              "dbp": (0, 250), "resp": (0, 80), "temp": (25.0, 45.0)}
 
 
 @dataclass
 class PatientRecord:
-    """One bed's monitor data for one analysis window (lives on the Edge only)."""
-    mrn: str            # direct identifier (PHI)   - never leaves the Edge
-    name: str           # direct identifier (PHI)   - never leaves the Edge
-    bed: str            # location (quasi-identifier) - never leaves the Edge
-    profile: str        # simulation ground truth   - never leaves the Edge
-    on_o2: bool         # supplemental oxygen (needed for NEWS2)
-    acvpu: str          # consciousness level A/C/V/P/U (needed for NEWS2)
-    vitals: dict        # {"hr": [...], "spo2": [...], ...} at 1 Hz, None = drop-out
-    ecg_uv: list        # ECG samples in microvolts at ECG_FS
-    true_beats: list = field(default_factory=list)  # ground truth R positions (tests only)
+    """Data for one bed for one window."""
+    mrn: str            # stays on the edge
+    name: str
+    bed: str
+    profile: str        # which profile was used
+    on_o2: bool         # on oxygen?
+    acvpu: str          # A/C/V/P/U
+    vitals: dict        # 1 Hz, None = dropout
+    ecg_uv: list        # microvolts
+    true_beats: list = field(default_factory=list)  # only used in tests
 
     @property
     def ecg_samples(self) -> int:
         return len(self.ecg_uv)
 
 
-# --------------------------------------------------------------------------- ECG
-_P = (-0.200, 0.12, 0.025)    # (centre offset s, amplitude mV, width s)
+# ECG
+_P = (-0.200, 0.12, 0.025)    # (offset s, amp mV, width s)
 _Q = (-0.035, -0.10, 0.010)
 _R = (0.000, 1.10, 0.011)
 _S = (0.035, -0.22, 0.011)
@@ -79,8 +61,8 @@ _T_OFF, _T_AMP, _T_W = 0.26, 0.30, 0.055
 
 
 def _template(fs: int, rr_s: float, ectopic: bool = False):
-    """Sampled PQRST complex built from Gaussian waves (start offset, samples)."""
-    t_off = _T_OFF * math.sqrt(rr_s)          # QT shortens at high heart rate
+    """Makes one PQRST beat out of gaussians."""
+    t_off = _T_OFF * math.sqrt(rr_s)          # QT gets shorter when HR is high
     if ectopic:                               # wide QRS, no P wave, inverted T
         waves = ((-0.04, -0.15, 0.02), (0.0, 1.30, 0.025),
                  (0.06, -0.35, 0.02), (t_off + 0.03, -0.30, 0.07))
@@ -94,7 +76,7 @@ def _template(fs: int, rr_s: float, ectopic: bool = False):
 
 
 def _simulate_beats(rng: random.Random, prof: dict, window_s: float):
-    """Beat times with LF (Mayer wave) + HF (respiratory) modulation and ectopics."""
+    """Beat times with some HRV and the odd ectopic beat."""
     base_rr = 60.0 / prof["hr"]
     f_resp = prof["resp"] / 60.0
     ph_lf, ph_hf = rng.uniform(0, 2 * math.pi), rng.uniform(0, 2 * math.pi)
@@ -135,7 +117,7 @@ def _simulate_ecg(rng: random.Random, beats, base_rr: float, window_s: float, fs
             if 0 <= k < n:
                 sig[k] += amp * v
 
-    if rng.random() < 0.5 and n > 10 * fs:              # motion artefact burst
+    if rng.random() < 0.5 and n > 10 * fs:              # some motion noise
         a0 = rng.randrange(5 * fs, n - 3 * fs)
         for k in range(a0, min(n, a0 + int(rng.uniform(1.0, 2.5) * fs))):
             sig[k] += gauss(0.0, 0.35)
@@ -143,14 +125,14 @@ def _simulate_ecg(rng: random.Random, beats, base_rr: float, window_s: float, fs
     return [int(round(v * 1000.0)) for v in sig], truth
 
 
-# ------------------------------------------------------------------------ vitals
+# vitals
 def _simulate_vitals(rng: random.Random, prof: dict, beats, window_s: float) -> dict:
     n = int(window_s)
     gauss = rng.gauss
     times = [bt for bt, _ in beats]
 
     hr, j = [], 0
-    for s in range(n):                      # monitor HR = mean of last 8 RR intervals
+    for s in range(n):                      # HR = avg of last 8 RR, like a real monitor
         while j < len(times) and times[j] <= s + 1:
             j += 1
         recent = times[max(0, j - 9):j]
@@ -185,28 +167,28 @@ def _simulate_vitals(rng: random.Random, prof: dict, beats, window_s: float) -> 
 
     vitals = {"hr": hr, "spo2": spo2, "sbp": sbp, "dbp": dbp, "resp": resp, "temp": temp}
 
-    for name, series in vitals.items():     # sensor artefacts
+    for name, series in vitals.items():     # add some sensor errors
         s = 0
         while s < n:
             r = rng.random()
-            if r < 0.003:                                   # drop-out (lead/probe off)
+            if r < 0.003:                                   # dropout
                 length = rng.randint(1, 8)
                 for k in range(s, min(n, s + length)):
                     series[k] = None
                 s += length
                 continue
-            if r < 0.0045:                                  # spurious reading
+            if r < 0.0045:                                  # random spike
                 series[s] = rng.choice(_SPURIOUS[name])
             s += 1
 
-    if rng.random() < 0.25 and n > 60:                      # long SpO2 probe-off
+    if rng.random() < 0.25 and n > 60:                      # SpO2 probe falls off for a while
         a0 = rng.randrange(10, n - 30)
         for k in range(a0, a0 + rng.randint(12, 20)):
             spo2[k] = None
     return vitals
 
 
-# -------------------------------------------------------------------------- ward
+# whole ward
 def generate_patient(index: int, window_s: float, seed: int = 42, fs: int = ECG_FS) -> PatientRecord:
     rng = random.Random(f"icu-ward:{seed}:{index}")
     profile = CASE_MIX[index % len(CASE_MIX)]
@@ -228,5 +210,5 @@ def generate_patient(index: int, window_s: float, seed: int = 42, fs: int = ECG_
 
 
 def generate_ward(n_patients: int, window_s: float, seed: int = 42, fs: int = ECG_FS) -> list:
-    """Simulate `n_patients` ICU beds for one analysis window of `window_s` seconds."""
+    """Make data for n_patients beds."""
     return [generate_patient(i, window_s, seed, fs) for i in range(n_patients)]

@@ -1,6 +1,5 @@
-# keys must never be committed
+# keys
 secrets/
-# experiment output (results/) is committed for the report
 __pycache__/
 *.pyc
 .venv/

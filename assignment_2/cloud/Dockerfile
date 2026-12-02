@@ -1,4 +1,4 @@
-# Cloud Node image - compute back-end (build context: the assignment_2 folder)
+# cloud image (build from the assignment_2 folder)
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -14,7 +14,7 @@ RUN pip install -r /tmp/requirements.txt \
 COPY common/ /app/common/
 COPY cloud/ /app/cloud/
 
-# never run as root inside the container
+# run as a normal user, not root
 USER 10001
 EXPOSE 6000
 

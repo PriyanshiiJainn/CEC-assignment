@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Create Group_<N>_SourceCode_Assignment2.zip (source only - never keys or results).
+"""Makes the source code zip for submission (no keys, no results).
 
-    python3 scripts/make_submission_zip.py 7      ->  Group_7_SourceCode_Assignment2.zip
+    python3 scripts/make_submission_zip.py 21
 """
 import sys
 import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-INCLUDE = ["README.md", "INSTRUCTIONS.md", "docker-compose.yml", ".dockerignore", ".gitignore",
+INCLUDE = ["docker-compose.yml", ".dockerignore", ".gitignore",
            "common", "edge", "cloud", "scripts", "tests"]
 EXCLUDE_PARTS = {"__pycache__", "secrets", "results", ".venv"}
 

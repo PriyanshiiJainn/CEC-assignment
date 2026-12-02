@@ -1,22 +1,11 @@
 #!/usr/bin/env python3
-"""
-Performance evaluation of Local / Full / Partial offloading (run on the VM).
+"""Runs experiments E1-E5 (containers must be running).
 
-Prerequisite: the containers are running (docker compose up -d).
+    python3 scripts/run_experiments.py
+    python3 scripts/run_experiments.py --quick    (fewer repeats)
 
-    python3 scripts/run_experiments.py            # full suite   (~15-25 min on a VM)
-    python3 scripts/run_experiments.py --quick    # smoke test   (~3-5 min)
-
-Experiments
-    E1 strategies : 8 patients, 5-min window, WAN       -> local / full / partial / auto
-    E2 scaling    : 1..32 patients, WAN                 -> local / full / partial
-    E3 network    : LAN / WAN / 4G, 8 patients          -> local / full / partial / auto
-    E4 split      : partial with a forced Edge share    -> 0 %, 25 %, 50 %, 75 %, 100 %
-    E5 resources  : sustained load per strategy while sampling `docker stats`
-
-Strategies are interleaved inside every repetition (round-robin) so slow drift
-of the VM affects all strategies equally. Outputs go to results/:
-    runs.csv, docker_stats.csv, summary.json, sample_<strategy>.json
+E1 strategies, E2 number of beds, E3 network, E4 partial split,
+E5 docker stats. Results go to results/.
 """
 from __future__ import annotations
 
@@ -45,7 +34,7 @@ FIELDS = [
 
 
 class DockerStatsSampler(threading.Thread):
-    """Samples `docker stats` for both containers in the background."""
+    """Runs docker stats in the background."""
 
     def __init__(self, containers=("icu-edge", "icu-cloud")):
         super().__init__(daemon=True)
@@ -195,7 +184,7 @@ def main():
     started = time.time()
 
     def warm(patients, network="wan"):
-        for s in ("local", "full", "partial"):        # builds the data window + calibrates
+        for s in ("local", "full", "partial"):        # first runs load the data
             runner.run("warmup", 0, s, patients, W, network, record=False)
 
     if "E1" in only:

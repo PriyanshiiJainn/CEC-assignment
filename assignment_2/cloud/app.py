@@ -1,13 +1,7 @@
-"""
-Cloud Node - Flask REST API.
+"""Cloud node API.
 
-Receives encrypted, pseudonymised computational tasks from the Edge node,
-executes them on a pool of worker processes (the Cloud has more CPU cores than
-the Edge) and returns encrypted results.
-
-Endpoints
-    GET  /health         liveness + capacity information (no patient data)
-    POST /api/v1/tasks   AES-256-GCM sealed task  ->  sealed result
+GET  /health
+POST /api/v1/tasks   takes an encrypted task, runs it, returns encrypted results
 """
 from __future__ import annotations
 
@@ -28,8 +22,7 @@ logging.basicConfig(level=logging.INFO, format="%(message)s")
 log = logging.getLogger("cloud")
 
 MAX_PATIENTS_PER_TASK = 64
-# Data minimisation is enforced here too: the Cloud rejects any record that
-# carries a field it does not need (e.g. MRN, name, bed) or a raw identifier.
+# cloud only accepts the fields it needs
 ALLOWED_FIELDS = {
     "full": {"pid", "on_o2", "acvpu", "vitals", "ecg"},
     "ecg": {"pid", "ecg"},
@@ -38,19 +31,19 @@ PARTS = {"full": ("vitals", "ecg"), "ecg": ("ecg",)}
 
 
 class ComputeEngine:
-    """Process pool sized to the Cloud's CPU allocation + self-calibration."""
+    """Worker pool that runs the tasks."""
 
     def __init__(self, workers: int):
         self.workers = max(1, workers)
         ctx = multiprocessing.get_context("spawn")
         self.pool = ProcessPoolExecutor(max_workers=self.workers, mp_context=ctx)
-        self.ecg_rate_per_worker = None          # ECG samples / s / worker
+        self.ecg_rate_per_worker = None          # ecg samples/s per worker
         threading.Thread(target=self._calibrate, daemon=True).start()
 
     def _calibrate(self):
         probe = generate_patient(0, 60, seed=7)
         rec = {"pid": "P-calibration0000", "ecg": {"fs": 250, "uv": probe.ecg_uv}}
-        self.run([rec] * self.workers, ("ecg",))          # warm up every worker
+        self.run([rec] * self.workers, ("ecg",))          # warm up the workers
         t0 = perf_counter()
         _, timing = self.run([rec] * self.workers, ("ecg",))
         wall = perf_counter() - t0

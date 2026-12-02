@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
-"""
-Turn results/*.csv into report figures (results/figures/*.png) and Markdown
-tables (results/tables.md).   Usage:  python3 scripts/plot_results.py
-"""
+"""Makes the figures and tables from results/*.csv."""
 from __future__ import annotations
 
 import csv
@@ -20,7 +17,7 @@ ROOT = Path(__file__).resolve().parent.parent
 RES = ROOT / "results"
 FIG = RES / "figures"
 
-# fixed colour per strategy (identity never changes between figures)
+# same colour for each strategy in every figure
 COLORS = {"local": "#257de0", "full": "#f47230", "partial": "#00b894", "auto": "#f2a600"}
 LABELS = {"local": "Local (no offloading)", "full": "Full offloading",
           "partial": "Partial offloading", "auto": "Auto (decision engine)"}
@@ -72,7 +69,7 @@ def save(fig, name):
     print(f"  wrote results/figures/{name}")
 
 
-# ------------------------------------------------------------------ figures
+# figures
 def fig_strategies(rows):
     e1 = pick(rows, experiment="E1")
     if not e1:
@@ -274,7 +271,7 @@ def fig_resources():
     save(fig, "fig6_resources.png")
 
 
-# ------------------------------------------------------------------ tables
+# tables
 def tables(rows):
     lines = []
 

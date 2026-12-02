@@ -1,10 +1,6 @@
-"""
-Unit + integration tests (stdlib unittest, no Docker needed).
+"""Tests. Run from the assignment_2 folder:
 
-    python -m unittest discover -s tests -v        (run from the assignment_2 folder)
-
-The integration tests wire the real Edge and Cloud Flask apps together
-in-process, so the full encrypted protocol is exercised end-to-end.
+    python -m unittest discover -s tests -v
 """
 import json
 import os
@@ -58,7 +54,7 @@ class TestTasks(unittest.TestCase):
         self.assertEqual(cleaned["hr"][1:3], [82.0, 84.0])
         self.assertTrue(all(x is None for x in cleaned["hr"][14:22]))   # 8 s gap > 5 s
         self.assertEqual(cleaned["hr"][29], 80)
-        self.assertEqual(cleaned["hr"][28], 80.0)                       # spike removed + bridged
+        self.assertEqual(cleaned["hr"][28], 80.0)                       # spike removed and filled
         self.assertGreater(q["hr"]["missing_pct"], 0)
 
     def test_alarm_persistence(self):
@@ -102,7 +98,7 @@ class TestSecurity(unittest.TestCase):
         ct[0] ^= 1
         with self.assertRaises(SecurityError):
             self.cloud.open(dict(env, ct=__import__("base64").b64encode(bytes(ct)).decode()), "task.request")
-        with self.assertRaises(SecurityError):                    # header is authenticated too
+        with self.assertRaises(SecurityError):                    # changing the header should fail too
             self.cloud.open(dict(env, ts=env["ts"] + 1), "task.request")
 
     def test_replay_wrong_key_stale_and_reflection(self):
@@ -113,7 +109,7 @@ class TestSecurity(unittest.TestCase):
         with self.assertRaises(SecurityError):
             SecureChannel(secrets.token_bytes(32), "cloud").open(env, "task.request")
         with self.assertRaises(SecurityError):
-            self.edge.open(self.edge.seal({}, "task.request")[0], "task.request")  # reflected
+            self.edge.open(self.edge.seal({}, "task.request")[0], "task.request")  # edge shouldn't accept its own message
         stale, _ = self.edge.seal({"x": 1}, "task.request")
         stale["ts"] = int(time.time()) - 3600
         with self.assertRaises(SecurityError):
@@ -129,7 +125,7 @@ class TestSecurity(unittest.TestCase):
 
 
 class TestEndToEnd(unittest.TestCase):
-    """Real Edge + Cloud Flask apps connected in-process."""
+    """Edge and cloud apps connected directly (no docker)."""
 
     @classmethod
     def setUpClass(cls):
@@ -191,8 +187,8 @@ class TestEndToEnd(unittest.TestCase):
         self.assertGreaterEqual(runs["partial"]["split"]["cloud_ecg_patients"], 1)
         self.assertIsNotNone(runs["auto"]["decision"]["reasons"])
         text = json.dumps(runs)
-        self.assertNotIn("Synthetic Patient", text)             # names never leave the edge
-        self.assertNotIn("SYN-", text)                          # nor MRNs
+        self.assertNotIn("Synthetic Patient", text)             # no names sent
+        self.assertNotIn("SYN-", text)                          # no MRNs either
         for r in runs.values():
             m = r["metrics"]
             self.assertGreaterEqual(m["response_time_s"], m["execution_time_s"])
